@@ -4,6 +4,9 @@ from contextlib import closing
 from pathlib import Path
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import logging
+from logging.handlers import RotatingFileHandler
+
 from flask import Flask, redirect, render_template, request, session, url_for, abort
 
 app = Flask(__name__)
@@ -11,6 +14,22 @@ app.config["SECRET_KEY"] = os.environ["FLASK_SECRET_KEY"]
 
 data_folder = Path(app.instance_path)
 data_folder.mkdir(exist_ok=True)
+
+# Keep login events in a separate log file.
+security_log = logging.getLogger("campus.security")
+security_log.setLevel(logging.INFO)
+security_log.propagate = False
+
+if not security_log.handlers:
+    handler = RotatingFileHandler(
+        data_folder / "security.log",
+        maxBytes=1_000_000,
+        backupCount=2,
+        encoding="utf-8",
+    )
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    security_log.addHandler(handler)
+
 database = data_folder / "lost_and_found.db"
 
 with closing(sqlite3.connect(database)) as db:
@@ -85,11 +104,13 @@ def login():
         ).fetchone()
 
     if user is None or not check_password_hash(user["password_hash"], password):
+        security_log.warning("login_failed")
         return render_template("login.html", message="Invalid username or password.")
 
     session.clear()
     session["user_id"] = user["id"]
     session["username"] = user["username"]
+    security_log.info("login_success")
     return redirect(url_for("index"))
 
 
